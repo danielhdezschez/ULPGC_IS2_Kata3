@@ -4,66 +4,65 @@ import ulpgc.software.model.Movie;
 import ulpgc.software.io.MovieReader;
 
 import java.io.*;
+import java.net.MalformedURLException;
 import java.net.URL;
 import java.net.URLConnection;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
 import java.util.zip.GZIPInputStream;
 
-public class RemoteMovieReader implements MovieReader, Closeable {
+public class RemoteMovieReader implements MovieReader {
 
-    public static final String url = "https://datasets.imdbws.com/title.basics.tsv.gz";
-    public final BufferedReader reader;
+    private final Function<String, Movie> deserialize;
 
-    public RemoteMovieReader() throws IOException {
-        reader = createReader(createConnection());
-        reader.readLine();
-    }
-
-    private BufferedReader createReader(URLConnection connection) throws IOException {
-        BufferedInputStream bufferedInputStream = new BufferedInputStream(connection.getInputStream());
-        GZIPInputStream gzipInputStream = new GZIPInputStream(bufferedInputStream);
-        InputStreamReader inputStreamReader = new InputStreamReader(gzipInputStream);
-        return new BufferedReader(inputStreamReader);
-    }
-
-    private URLConnection createConnection() throws IOException {
-        URLConnection urlConnection = new URL(url).openConnection();
-        urlConnection.connect();
-        return urlConnection;
-
+    public RemoteMovieReader(Function<String, Movie> deserialize) {
+        this.deserialize = deserialize;
     }
 
     @Override
-    public List<Movie> getMovies() throws IOException {
-        List<Movie> movies = new ArrayList<>();
-        while (true) {
-            Movie movie = readMovieLine();
-            if (movie == null) {break;}
-            movies.add(movie);
+    public List<Movie> getMovies() {
+        try {
+            return loadFrom(new URL("https://datasets.imdbws.com/title.basics.tsv.gz"));
+        } catch (IOException e) {
+            throw new RuntimeException(e);
         }
-        return  movies;
     }
 
-    private Movie readMovieLine() throws IOException {
-        String line = this.reader.readLine();
-        if (line == null) {return null;}
-        Movie movie = createMovie(line);
-        return movie;
+    private List<Movie> loadFrom(URL url) throws IOException {
+        return loadFrom(url.openConnection());
     }
 
-    private Movie createMovie(String line) {
-        String[] dataMovie = line.split("\t");
-        return new Movie(dataMovie[2], ToInt(dataMovie[7]));
+    private List<Movie> loadFrom(URLConnection connection) throws IOException {
+        InputStream stream = unzip(connection.getInputStream());
+        return loadFrom(stream);
     }
 
-    private int ToInt(String s) {
-        if(s.equals("\\N")) {return 0;}
-        return Integer.parseInt(s);
+    private List<Movie> loadFrom(InputStream stream) throws IOException {
+        return loadFrom(toReader(stream));
     }
 
-    @Override
-    public void close() throws IOException {
-        this.reader.close();
+    private List<Movie> loadFrom(BufferedReader reader) throws IOException {
+        List<Movie> movies = new ArrayList<>();
+        reader.readLine();
+        while (true) {
+            String line = reader.readLine();
+            if (line == null) {break;}
+            movies.add(toMovie(line));
+        }
+        return movies;
     }
+
+    private Movie toMovie(String line) {
+        return deserialize.apply(line);
+    }
+
+    private BufferedReader toReader(InputStream stream) {
+        return new BufferedReader(new InputStreamReader(stream));
+    }
+
+    private InputStream unzip(InputStream inputStream) throws IOException {
+        return new GZIPInputStream(new BufferedInputStream(inputStream));
+    }
+
 }
